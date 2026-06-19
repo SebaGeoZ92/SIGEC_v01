@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SIGEC — Banco de pruebas</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #181b22;
+    --panel-2: #1f232c;
+    --line: #2a2f3a;
+    --txt: #e6e9ef;
+    --muted: #8b93a3;
+    --accent: #c0392b;
+    --accent-2: #2d7d6f;
+    --ok: #2d7d6f;
+    --warn: #c9942b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--txt);
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    height: 100vh; display: flex; flex-direction: column;
+  }
+  header {
+    padding: 10px 16px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 12px; background: var(--panel);
+  }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: 0.5px; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .config {
+    display: flex; gap: 8px; padding: 8px 16px; background: var(--panel-2);
+    border-bottom: 1px solid var(--line); flex-wrap: wrap; align-items: center;
+  }
+  .config label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .config input {
+    background: var(--bg); border: 1px solid var(--line); color: var(--txt);
+    padding: 5px 8px; border-radius: 5px; font-family: ui-monospace, monospace; font-size: 12px;
+  }
+  #cfgUrl { width: 280px; }
+  #cfgKey { width: 320px; }
+  main { flex: 1; display: flex; min-height: 0; }
+  .side {
+    width: 380px; border-right: 1px solid var(--line); display: flex; flex-direction: column;
+    background: var(--panel); min-height: 0;
+  }
+  .controls { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 8px; }
+  select, .controls input[type=text] {
+    background: var(--bg); border: 1px solid var(--line); color: var(--txt);
+    padding: 8px 10px; border-radius: 6px; font-size: 14px; width: 100%;
+  }
+  button {
+    background: var(--accent); color: #fff; border: none; padding: 8px 14px;
+    border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; white-space: nowrap;
+  }
+  button:hover { filter: brightness(1.1); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .status { padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 28px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--accent); }
+  .results { flex: 1; overflow-y: auto; }
+  .result {
+    padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer;
+  }
+  .result:hover { background: var(--panel-2); }
+  .result.sel { background: var(--panel-2); border-left: 3px solid var(--accent); padding-left: 9px; }
+  .result .dir { font-weight: 600; }
+  .result .meta { color: var(--muted); font-size: 12px; margin-top: 2px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .result .score {
+    font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent-2);
+  }
+  .badge {
+    font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--bg);
+    border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px;
+  }
+  #map { flex: 1; }
+  .leaflet-popup-content { font-size: 13px; }
+  .empty { padding: 20px 12px; color: var(--muted); text-align: center; font-size: 13px; }
+  kbd { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SIGEC</h1>
+  <span class="sub">Banco de pruebas · geocoding Araucanía</span>
+</header>
+
+<div class="config">
+  <label>URL</label>
+  <input id="cfgUrl" value="https://cbqpeusznwotoeftkegw.supabase.co">
+  <label>anon key</label>
+  <input id="cfgKey" value="sb_publishable_jp4zBRi9mDjZREBckfkyIA_kZ0dcHon">
+</div>
+
+<main>
+  <div class="side">
+    <div class="controls">
+      <select id="comuna"></select>
+      <div class="row">
+        <input type="text" id="query" placeholder="dirección o fragmento (ej: malleco 5)" autocomplete="off">
+        <button id="btn">Buscar</button>
+      </div>
+    </div>
+    <div class="status" id="status">Elegí comuna y escribí una dirección. Enter para buscar.</div>
+    <div class="results" id="results">
+      <div class="empty">Sin resultados todavía.</div>
+    </div>
+  </div>
+  <div id="map"></div>
+</main>
+
+<script>
+// ----- Comunas de Araucanía (código SII → nombre) -----
+const COMUNAS = [
+  ["9101","Angol"],["9102","Purén"],["9103","Los Sauces"],["9104","Renaico"],
+  ["9105","Collipulli"],["9106","Ercilla"],["9107","Traiguén"],["9108","Lumaco"],
+  ["9109","Victoria"],["9110","Curacautín"],["9111","Lonquimay"],
+  ["9201","Temuco"],["9202","Vilcún"],["9203","Freire"],["9204","Cunco"],
+  ["9205","Lautaro"],["9206","Perquenco"],["9207","Galvarino"],["9208","Nueva Imperial"],
+  ["9209","Carahue"],["9210","Saavedra"],["9211","Pitrufquén"],["9212","Gorbea"],
+  ["9213","Toltén"],["9214","Loncoche"],["9215","Villarrica"],["9216","Pucón"],
+  ["9217","Melipeuco"],["9218","Curarrehue"],["9219","Teodoro Schmidt"],
+  ["9220","Padre Las Casas"],["9221","Cholchol"]
+];
+
+// ----- Cliente SIGEC mínimo (mismo contrato que sigec-client.js) -----
+function headers() {
+  const key = document.getElementById("cfgKey").value.trim();
+  return { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" };
+}
+function baseUrl() { return document.getElementById("cfgUrl").value.trim().replace(/\/$/, ""); }
+
+async function buscar(comuna, query) {
+  const resp = await fetch(baseUrl() + "/rest/v1/rpc/sigec_buscar", {
+    method: "POST", headers: headers(),
+    body: JSON.stringify({ p_comuna: comuna, p_query: query, p_limite: 20, p_umbral: 0.15 })
+  });
+  if (!resp.ok) throw new Error(resp.status + ": " + (await resp.text()).slice(0, 200));
+  return resp.json();
+}
+async function registrarSeleccion(query, comuna, rol) {
+  try {
+    await fetch(baseUrl() + "/rest/v1/rpc/sigec_registrar_seleccion", {
+      method: "POST", headers: headers(),
+      body: JSON.stringify({ p_query: query, p_comuna: comuna, p_rol: rol, p_cliente: "prueba" })
+    });
+  } catch (e) { console.warn("no se registró selección", e); }
+}
+
+// ----- Mapa -----
+const map = L.map("map").setView([-38.74, -72.59], 9); // Temuco aprox
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© OpenStreetMap"
+}).addTo(map);
+let capa = L.layerGroup().addTo(map);
+
+// ----- UI -----
+const $ = (id) => document.getElementById(id);
+const selComuna = $("comuna"), inpQuery = $("query"), btn = $("btn");
+const elStatus = $("status"), elResults = $("results");
+
+COMUNAS.forEach(([cod, nom]) => {
+  const o = document.createElement("option");
+  o.value = cod; o.textContent = nom + " (" + cod + ")";
+  selComuna.appendChild(o);
+});
+selComuna.value = "9201"; // Temuco por defecto
+
+function setStatus(msg, cls) { elStatus.textContent = msg; elStatus.className = "status " + (cls || ""); }
+
+let ultimaQuery = "";
+
+async function ejecutar() {
+  const comuna = selComuna.value;
+  const query = inpQuery.value.trim();
+  if (!query) { setStatus("Escribí una dirección.", "err"); return; }
+  ultimaQuery = query;
+  btn.disabled = true;
+  setStatus("Buscando…");
+  capa.clearLayers();
+  elResults.innerHTML = "";
+  const t0 = performance.now();
+  try {
+    const rows = await buscar(comuna, query);
+    const ms = Math.round(performance.now() - t0);
+    if (!rows.length) {
+      setStatus(`Sin coincidencias (${ms} ms)`, "");
+      elResults.innerHTML = '<div class="empty">Nada encontrado para esa dirección.</div>';
+      return;
+    }
+    setStatus(`${rows.length} resultados en ${ms} ms`, "ok");
+    pintar(rows, comuna);
+  } catch (e) {
+    setStatus("Error: " + e.message, "err");
+    elResults.innerHTML = '<div class="empty">Falló la consulta. Revisá URL/key arriba.</div>';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function pintar(rows, comuna) {
+  const bounds = [];
+  rows.forEach((r, i) => {
+    // tarjeta de resultado
+    const card = document.createElement("div");
+    card.className = "result";
+    card.innerHTML = `
+      <div class="dir">${r.direccion || "(sin dirección)"} </div>
+      <div class="meta">
+        <span class="badge">${r.rol || "s/rol"}</span>
+        <span>${r.destino || ""}</span>
+        <span>${r.ubicacion || ""}</span>
+        <span class="score">score ${(+r.score).toFixed(3)}</span>
+      </div>`;
+    card.onclick = () => seleccionar(r, i, comuna);
+    elResults.appendChild(card);
+
+    // polígono en el mapa
+    if (r.geom_geojson) {
+      const poly = L.geoJSON(r.geom_geojson, {
+        style: { color: "#c0392b", weight: 2, fillOpacity: 0.12 }
+      });
+      poly.bindTooltip(`${r.direccion} · ${r.rol}`, { direction: "top" });
+      poly._sigecIdx = i;
+      poly.addTo(capa);
+      try { poly.getBounds().getNorthEast() && bounds.push(poly.getBounds()); } catch (e) {}
+    }
+    if (r.lat && r.lon) bounds.push([r.lat, r.lon]);
+  });
+  if (bounds.length) {
+    try { map.fitBounds(L.latLngBounds(bounds.flat ? bounds.flatMap(b => b.getNorthEast ? [b.getNorthEast(), b.getSouthWest()] : [b]) : bounds), { maxZoom: 18, padding: [30, 30] }); }
+    catch (e) {}
+  }
+}
+
+function seleccionar(r, i, comuna) {
+  document.querySelectorAll(".result").forEach((el, idx) =>
+    el.classList.toggle("sel", idx === i));
+  // copiar centroide
+  if (r.lat && r.lon) {
+    const coord = `${r.lat}, ${r.lon}`;
+    navigator.clipboard && navigator.clipboard.writeText(coord);
+    setStatus(`Centroide copiado: ${coord}`, "ok");
+    map.setView([r.lat, r.lon], 18);
+  }
+  // popup sobre el polígono
+  capa.eachLayer(l => {
+    if (l._sigecIdx === i && l.getBounds) {
+      L.popup().setLatLng(l.getBounds().getCenter())
+        .setContent(`<b>${r.direccion}</b><br>${r.rol}<br>${r.area_m2 ? Math.round(r.area_m2)+" m²" : ""}`)
+        .openOn(map);
+    }
+  });
+  // registrar selección (aprendizaje)
+  registrarSeleccion(ultimaQuery, comuna, r.rol);
+}
+
+btn.onclick = ejecutar;
+inpQuery.addEventListener("keydown", e => { if (e.key === "Enter") ejecutar(); });
+</script>
+</body>
+</html>
