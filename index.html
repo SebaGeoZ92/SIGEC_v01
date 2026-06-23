@@ -61,6 +61,7 @@
   button:disabled { opacity: 0.5; cursor: default; }
   .status { padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 28px; }
   .status.ok { color: var(--ok); }
+  .status.warn { color: var(--warn); }
   .status.err { color: var(--accent); }
   .results { flex: 1; overflow-y: auto; }
   .result {
@@ -114,17 +115,21 @@
 </main>
 
 <script>
-// ----- Comunas de Araucanía (código SII → nombre) -----
-const COMUNAS = [
-  ["9101","Angol"],["9102","Purén"],["9103","Los Sauces"],["9104","Renaico"],
-  ["9105","Collipulli"],["9106","Ercilla"],["9107","Traiguén"],["9108","Lumaco"],
-  ["9109","Victoria"],["9110","Curacautín"],["9111","Lonquimay"],
-  ["9201","Temuco"],["9202","Vilcún"],["9203","Freire"],["9204","Cunco"],
-  ["9205","Lautaro"],["9206","Perquenco"],["9207","Galvarino"],["9208","Nueva Imperial"],
-  ["9209","Carahue"],["9210","Saavedra"],["9211","Pitrufquén"],["9212","Gorbea"],
-  ["9213","Toltén"],["9214","Loncoche"],["9215","Villarrica"],["9216","Pucón"],
-  ["9217","Melipeuco"],["9218","Curarrehue"],["9219","Teodoro Schmidt"],
-  ["9220","Padre Las Casas"],["9221","Cholchol"]
+// ----- Comunas de Araucanía: CUT OFICIALES del INE (respaldo) -----
+// Se usan solo si la RPC sigec_comunas() no está disponible. El primario
+// es cargar las comunas dinámicamente desde la base (ver cargarComunas()).
+const COMUNAS_FALLBACK = [
+  // Provincia de Cautín
+  ["9101","Temuco"],["9102","Carahue"],["9103","Cunco"],["9104","Curarrehue"],
+  ["9105","Freire"],["9106","Galvarino"],["9107","Gorbea"],["9108","Lautaro"],
+  ["9109","Loncoche"],["9110","Melipeuco"],["9111","Nueva Imperial"],
+  ["9112","Padre Las Casas"],["9113","Perquenco"],["9114","Pitrufquén"],
+  ["9115","Pucón"],["9116","Saavedra"],["9117","Teodoro Schmidt"],
+  ["9118","Toltén"],["9119","Vilcún"],["9120","Villarrica"],["9121","Cholchol"],
+  // Provincia de Malleco
+  ["9201","Angol"],["9202","Collipulli"],["9203","Curacautín"],["9204","Ercilla"],
+  ["9205","Lonquimay"],["9206","Los Sauces"],["9207","Lumaco"],["9208","Purén"],
+  ["9209","Renaico"],["9210","Traiguén"],["9211","Victoria"]
 ];
 
 // ----- Cliente SIGEC mínimo (mismo contrato que sigec-client.js) -----
@@ -151,6 +156,17 @@ async function registrarSeleccion(query, comuna, rol) {
   } catch (e) { console.warn("no se registró selección", e); }
 }
 
+async function obtenerComunas() {
+  // Primario: la base manda. Devuelve [[cod, nom], ...] desde la RPC.
+  const resp = await fetch(baseUrl() + "/rest/v1/rpc/sigec_comunas", {
+    method: "POST", headers: headers(), body: "{}"
+  });
+  if (!resp.ok) throw new Error(resp.status + "");
+  const rows = await resp.json();
+  if (!Array.isArray(rows) || !rows.length) throw new Error("vacío");
+  return rows.map(r => [r.comuna_cod, r.comuna_nom]);
+}
+
 // ----- Mapa -----
 const map = L.map("map").setView([-38.74, -72.59], 9); // Temuco aprox
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -163,12 +179,28 @@ const $ = (id) => document.getElementById(id);
 const selComuna = $("comuna"), inpQuery = $("query"), btn = $("btn");
 const elStatus = $("status"), elResults = $("results");
 
-COMUNAS.forEach(([cod, nom]) => {
-  const o = document.createElement("option");
-  o.value = cod; o.textContent = nom + " (" + cod + ")";
-  selComuna.appendChild(o);
-});
-selComuna.value = "9201"; // Temuco por defecto
+function llenarComunas(lista) {
+  selComuna.innerHTML = "";
+  lista.forEach(([cod, nom]) => {
+    const o = document.createElement("option");
+    o.value = cod; o.textContent = nom + " (" + cod + ")";
+    selComuna.appendChild(o);
+  });
+  // Seleccionar Temuco si está, si no la primera
+  const temuco = lista.find(([c, n]) => /TEMUCO/i.test(n));
+  selComuna.value = temuco ? temuco[0] : lista[0][0];
+}
+
+async function iniciarComunas() {
+  try {
+    const lista = await obtenerComunas();
+    llenarComunas(lista);
+    setStatus(`${lista.length} comunas cargadas desde la base. Listo para buscar.`, "ok");
+  } catch (e) {
+    llenarComunas(COMUNAS_FALLBACK);
+    setStatus("Comunas desde tabla oficial (RPC sigec_comunas no disponible). Listo.", "warn");
+  }
+}
 
 function setStatus(msg, cls) { elStatus.textContent = msg; elStatus.className = "status " + (cls || ""); }
 
@@ -261,6 +293,8 @@ function seleccionar(r, i, comuna) {
 
 btn.onclick = ejecutar;
 inpQuery.addEventListener("keydown", e => { if (e.key === "Enter") ejecutar(); });
+
+iniciarComunas();  // cargar comunas desde la base al abrir
 </script>
 </body>
 </html>
